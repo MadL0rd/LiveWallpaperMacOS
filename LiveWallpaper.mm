@@ -25,8 +25,6 @@
 #import <Foundation/Foundation.h>
 #include <Foundation/NSObjCRuntime.h>
 #import <QuartzCore/QuartzCore.h>
-#import <ServiceManagement/SMAppService.h>
-#import <ServiceManagement/ServiceManagement.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 #include <list>
@@ -306,57 +304,6 @@ NSString *getFolderPath(void) {
   });
 }
 
-- (BOOL)enableAppAsLoginItem {
-  NSString *agentPath = [NSHomeDirectory()
-      stringByAppendingPathComponent:
-          @"Library/LaunchAgents/com.thusvill.LiveWallpaper.plist"];
-
-  NSString *execPath = [[NSBundle mainBundle] executablePath];
-
-  NSDictionary *plist = @{
-    @"Label" : @"com.thusvill.LiveWallpaper",
-    @"ProgramArguments" : @[ execPath ],
-    @"RunAtLoad" : @YES,
-    @"KeepAlive" : @NO
-  };
-
-  NSError *error = nil;
-  NSData *plistData = [NSPropertyListSerialization
-      dataWithPropertyList:plist
-                    format:NSPropertyListXMLFormat_v1_0
-                   options:0
-                     error:&error];
-  if (!plistData) {
-    NSLog(@"Failed to serialize plist: %@", error);
-    return NO;
-  }
-
-  if (![plistData writeToFile:agentPath atomically:YES]) {
-    NSLog(@"Failed to write LaunchAgent to %@", agentPath);
-    return NO;
-  }
-
-  // Load it
-  NSTask *task = [[NSTask alloc] init];
-  task.launchPath = @"/bin/launchctl";
-  task.arguments = @[ @"load", agentPath ];
-  [task launch];
-
-  NSLog(@"Successfully registered app as login item");
-  return YES;
-}
-
-- (IBAction)addLoginItem:(id)sender {
-  NSAlert *alert = [[NSAlert alloc] init];
-  [alert setMessageText:@"Start LiveWallpaper at login?"];
-  [alert addButtonWithTitle:@"Yes"];
-  [alert addButtonWithTitle:@"No"];
-  NSModalResponse response = [alert runModal];
-
-  if (response == NSAlertFirstButtonReturn) {
-    [self enableAppAsLoginItem];
-  }
-}
 - (NSString *)thumbnailCachePath {
   NSArray *cacheDirs = NSSearchPathForDirectoriesInDomains(
       NSCachesDirectory, NSUserDomainMask, YES);
@@ -1341,28 +1288,6 @@ NSTextField *CreateLabel(NSString *string) {
     [stackView addArrangedSubview:resetUserData];
   }
 
-  // --- Login Item Permission ---
-  {
-    NSString *agentPath = [NSHomeDirectory()
-        stringByAppendingPathComponent:
-            @"Library/LaunchAgents/com.thusvill.LiveWallpaper.plist"];
-    if (![[NSFileManager defaultManager] fileExistsAtPath:agentPath]) {
-      LineModule *permissions = [[LineModule alloc] initWithFrame:NSZeroRect];
-      permissions.translatesAutoresizingMaskIntoConstraints = NO;
-
-      NSTextField *permissionLabel = CreateLabel(@"Add this to LoginItems");
-      permissionLabel.translatesAutoresizingMaskIntoConstraints = NO;
-
-      NSButton *permissionButton =
-          CreateButton(@"Grant Permissions", self, @selector(addLoginItem:));
-      permissionButton.translatesAutoresizingMaskIntoConstraints = NO;
-
-      [permissions add:permissionLabel];
-      [permissions add:permissionButton];
-      [stackView addArrangedSubview:permissions];
-    }
-  }
-
   // Attach stack to glassView
   [glassView addSubview:stackView];
   [NSLayoutConstraint activateConstraints:@[
@@ -1459,38 +1384,6 @@ NSTextField *CreateLabel(NSString *string) {
   CFNotificationCenterPostNotification(
       CFNotificationCenterGetDarwinNotifyCenter(),
       CFSTR("com.live.wallpaper.volumeChanged"), NULL, NULL, true);
-}
-
-- (void)promptForLoginItem {
-  NSString *agentPath = [NSHomeDirectory()
-      stringByAppendingPathComponent:
-          @"Library/LaunchAgents/com.thusvill.LiveWallpaper.plist"];
-  BOOL exists = [[NSFileManager defaultManager] fileExistsAtPath:agentPath];
-  if (!exists) {
-    NSAlert *alert = [[NSAlert alloc] init];
-    [alert setMessageText:@"Launch at Login"];
-    [alert setInformativeText:@"Would you like to launch this app "
-                              @"automatically when you log in?"];
-    [alert addButtonWithTitle:@"Yes"];
-    [alert addButtonWithTitle:@"No"];
-    [alert setAlertStyle:NSAlertStyleInformational];
-
-    [alert beginSheetModalForWindow:self.blurWindow
-                  completionHandler:^(NSModalResponse returnCode) {
-                    if (returnCode == NSAlertFirstButtonReturn) {
-
-                      SMAppService *service = [SMAppService
-                          loginItemServiceWithIdentifier:[[NSBundle mainBundle]
-                                                             bundleIdentifier]];
-                      NSError *error = nil;
-                      [service registerAndReturnError:&error];
-                      if (error) {
-                        NSLog(@"Error adding to login items: %@",
-                              error.localizedDescription);
-                      }
-                    }
-                  }];
-  }
 }
 
 - (void)showProgressWindowWithMax:(NSInteger)maxCount {
@@ -1805,19 +1698,6 @@ NSTextField *CreateLabel(NSString *string) {
               });
         });
       });
-}
-
-- (void)checkAndPromptPermissions {
-  NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-  if ([defaults boolForKey:@"AccessibilityPermissionChecked"])
-    return;
-  [defaults setBool:YES forKey:@"AccessibilityPermissionChecked"];
-  [defaults synchronize];
-
-  if (!AXIsProcessTrusted()) {
-    NSDictionary *options = @{(__bridge id)kAXTrustedCheckOptionPrompt : @YES};
-    AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)options);
-  }
 }
 
 - (void)ReloadContent {
@@ -2273,11 +2153,6 @@ void generateStaticWallpapersForFolderCallback(CFNotificationCenterRef center,
   }
 
   checkFolderPath();
-  if ([self isFirstLaunch]) {
-    [self promptForLoginItem];
-    [self checkAndPromptPermissions];
-  }
-  NSDictionary *options = @{(__bridge id)kAXTrustedCheckOptionPrompt : @YES};
 
   [[NSNotificationCenter defaultCenter]
       addObserver:self

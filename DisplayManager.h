@@ -27,6 +27,7 @@
 #include <list>
 #include <set>
 #include <signal.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #include <unordered_map>
 #include <unordered_set>
@@ -145,58 +146,17 @@ inline CGDirectDisplayID DisplayIDFromUUID(const std::string &uuidString) {
   return id;
 }
 
-#include <libproc.h>
-#include <string.h>
-
-/// Only kill PIDs that are still our wallpaperdaemon — never a recycled PID
-/// belonging to some other process (stale YAML daemon fields used to do that).
-inline bool ProcessIsWallpaperDaemon(pid_t pid) {
-  if (pid <= 1)
-    return false;
-  char pathbuf[PROC_PIDPATHINFO_MAXSIZE];
-  int n = proc_pidpath(pid, pathbuf, sizeof(pathbuf));
-  if (n <= 0)
-    return false;
-  const char *base = strrchr(pathbuf, '/');
-  base = base ? base + 1 : pathbuf;
-  return strcmp(base, "wallpaperdaemon") == 0;
-}
-
+// Only signal a live child of this instance. Never target a saved or
+// recycled PID, or another user's wallpaper helper.
 inline bool KillProcessByPID(pid_t pid) {
-  if (pid <= 1)
+  if (pid <= 1 || waitpid(pid, nullptr, WNOHANG) != 0)
     return false;
-
-  if (!ProcessIsWallpaperDaemon(pid)) {
-    // Stale or foreign PID — do not SIGKILL random processes.
-    return false;
-  }
-
-  kill(pid, SIGTERM);
-
-  for (int i = 0; i < 15; i++) {
-    if (kill(pid, 0) != 0 && errno == ESRCH) {
-      return true;
-    }
-    usleep(10000);
-  }
-
-  if (!ProcessIsWallpaperDaemon(pid))
-    return true;
-
-  kill(pid, SIGKILL);
-
-  for (int i = 0; i < 10; i++) {
-    if (kill(pid, 0) != 0 && errno == ESRCH) {
-      return true;
-    }
-    usleep(10000);
-  }
-  return false;
+  return kill(pid, SIGTERM) == 0;
 }
 
 struct Display {
 public:
-  pid_t daemon;
+  pid_t daemon = 0;
   CGDirectDisplayID screen;
   std::string uuid;
   std::string videoPath;
@@ -270,7 +230,6 @@ static void SetWallpaperDisplay(pid_t daemon_PID, CGDirectDisplayID displayID,
 
       if (display.daemon) {
         KillProcessByPID(display.daemon);
-        usleep(100000);
       }
 
       display.daemon = daemon_PID;

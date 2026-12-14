@@ -18,8 +18,6 @@
 
 import SwiftUI
 import AppKit
-import ApplicationServices
-import ServiceManagement
 
 let sharedEngine = WallpaperEngine.shared()
 
@@ -59,38 +57,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         menu.addItem(NSMenuItem(title: NSLocalizedString("Quit", comment: ""), action: #selector(quit), keyEquivalent: "q"))
         statusItem.menu = menu
 
-        // // Create main window with ContentView
-        // window = NSWindow(
-        //     contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
-        //     styleMask: [.titled, .closable, .resizable, .fullSizeContentView,.borderless],
-        //     backing: .buffered,
-        //     defer: false
-        // )
-        // //hide titlebar
-        // //window.titleVisibility = .hidden
-        // window.titlebarAppearsTransparent = true
-        // window.isMovableByWindowBackground = true
-        // window.toolbarStyle = .unified
-        
-        // window.center()
-        // window.contentView = NSHostingView(rootView: ContentView())
-        // window.title = "LiveWallpaper"
-        // window.isReleasedWhenClosed = false
-        // // Menu-bar agent: do not force the config window on every launch
-        // // (LaunchAgents / login items would keep reopening it).
-        // window.orderOut(nil)
-        
-        if !hasAccessibilityAccess() {
-            requestAccessibilityAccess()
-        }
-
-        
-        if !isLoginItemEnabled() {
-            setLoginItem(enabled: true)
-        }
-        
-
-        
+        // Launch at login is managed explicitly in macOS System Settings.
     }
 
     private func makeWindow() -> NSWindow {
@@ -135,35 +102,11 @@ func windowWillClose(_ notification: Notification) {
     ThumbnailCache.shared.tearDownObservers()
 }
 
-    @objc func quit() {
+    func applicationWillTerminate(_ notification: Notification) {
         engine?.terminateApplication()
+    }
+
+    @objc func quit() {
         NSApp.terminate(nil)
     }
 }
-
-// MARK: Permission Access
-
-func hasAccessibilityAccess() -> Bool {
-    return AXIsProcessTrusted()
-}
-
-func requestAccessibilityAccess() {
-    let options: [String: Bool] = ["AXTrustedCheckOptionPrompt": true]
-    AXIsProcessTrustedWithOptions(options as CFDictionary)
-}
-
-func isLoginItemEnabled() -> Bool {
-    return UserDefaults.standard.bool(forKey: UserDefaultsKeys.launchAtLogin)
-}
-
-
-func setLoginItem(enabled: Bool) {
-    guard let bundleId = Bundle.main.bundleIdentifier else { return }
-
-    if SMLoginItemSetEnabled(bundleId as CFString, enabled) {
-        UserDefaults.standard.set(enabled, forKey: UserDefaultsKeys.launchAtLogin)
-    } else {
-        print("❌ Failed to update login items")
-    }
-}
-

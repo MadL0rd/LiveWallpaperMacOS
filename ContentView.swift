@@ -154,7 +154,6 @@ enum UserDefaultsKeys {
     static let volumePercentage = "wallpapervolumeprecentage"
     static let playbackFPS = "wallpaperfps"
     static let playbackSpeed = "wallpaperspeed"
-    static let launchAtLogin = "LaunchAtLogin"
     static let appLanguage = "app_language"
     static let vignetteBar = "vinttage_bar"
     static let rotation = "rotation"

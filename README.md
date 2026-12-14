@@ -4,38 +4,29 @@
 **Languages:** English | [简体中文](README.zh-Hans.md)
 
 
-  <img src="https://img.shields.io/github/downloads/thusvill/LiveWallpaperMacOS/total?style=for-the-badge&logo=github&color=d97706&label=total.%20downloads" alt="Total Downloads" width="200">
+## Local playback fork
 
+The SwiftUI app restores saved videos without requesting Accessibility or adding itself to login items. To start it automatically, add it in System Settings → General → Login Items. Each helper checks its own wallpaper window’s visibility through AppKit. It does not enumerate other windows. macOS can still check existing permissions and may ask for access to a protected folder when opening a video.
 
-![Roller](./asset/livewall.png)
+### Build locally
 
+Use Xcode 26 and Git. From the repository root, run
 
-This is an open-source live wallpaper application for MacOS 14+
-
-## Install using brew
-
-Run this on terminal `brew tap thusvill/livewallpaper && brew install --cask livewallpaper`
-
-## Installation(Compile from source)
-- macOS 14+
-- git
-- Xcode
-- Cmake
-  
-Run this:
 ```bash
-git clone --single-branch --branch ObjectiveC https://github.com/thusvill/LiveWallpaperMacOS.git && cd LiveWallpaperMacOS && mkdir -p build && cd build && cmake .. && make -j$(sysctl -n hw.ncpu) 
+git submodule update --init --recursive
+SIGN_IDENTITY=- ./scripts/release.sh
 ```
 
-## Guide for DMG Installation
+The ad hoc signed app is in `build/release/dmg/LiveWallpaper.app`. Quit the previous version before replacing it in Applications. The app keeps the original bundle identifier and display settings.
 
-> [!IMPORTANT]
-> ## Fix “LiveWallpaper.app” is corrupted and cannot be opened. It is recommended that you move the object to the recycle bin.
-> After you install the app in Application folder you have to bypass Gatekeeper to run this since I don't want to pay apple for opensource apps.
-> 
-> This will solve the occupation issue
-> 
-> `xattr -d com.apple.quarantine /Applications/LiveWallpaper.app` 
+### Smoke test
+
+1. Launch the app and select a local video from the menu bar window.
+2. Quit and reopen the app. Check that the selected video resumes without an Accessibility dialog.
+3. Switch Spaces, cover the desktop and uncover it. Check that playback remains visible when you return.
+4. Quit and confirm that the helper exits with the app.
+
+## Using LiveWallpaper
 
 Click the "OpenInFinder" button and it'll open a folder, you can place wallpapers in it.
 

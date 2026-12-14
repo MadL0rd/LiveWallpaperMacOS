@@ -71,8 +71,6 @@
 - (void)setupNotifications;
 - (void)removeNotifications;
 
-- (BOOL)enableAppAsLoginItem;
-
 - (NSString *)getFolderPath;
 - (NSString *)normalizedFilesystemPath:(NSString *)raw;
 - (void)checkFolderPath;
@@ -107,7 +105,6 @@
 @property(nonatomic, assign) BOOL generatingImages;
 @property(nonatomic, assign) BOOL generatingThumbImages;
 @property(nonatomic, strong) NSString *currentVideoPath;
-@property(nonatomic, assign) std::list<pid_t> daemonPIDs;
 /// Must be strong — assign freed the array and -count crashed on garbage.
 @property(nonatomic, strong) NSMutableArray<NSString *> *wallpaperList;
 @property(assign) int currentWallpaper;

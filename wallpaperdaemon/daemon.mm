@@ -29,7 +29,6 @@
 #import <QuartzCore/QuartzCore.h>
 #include <cmath>
 #include <cstdlib>
-#include <float.h>
 
 #include "../DisplayManager.h"
 
@@ -66,8 +65,6 @@
 @property(nonatomic, assign) BOOL playingWithAudio;
 
 // Efficiency / reliability state
-@property(nonatomic, assign) BOOL cachedWallpaperHidden;
-@property(nonatomic, assign) CFAbsoluteTime lastVisibilitySample;
 @property(nonatomic, assign) NSInteger loadAttempt;
 @property(nonatomic, assign) BOOL assetLoadInProgress;
 @property(nonatomic, strong) id playerItemObserver;
@@ -140,8 +137,6 @@ static void DisplayReconfigCallback(CGDirectDisplayID display,
     _lowPowerModeEnabled = [self currentLowPowerModeState];
     _visibilityReductionActive = NO;
     _playbackPaused = NO;
-    _cachedWallpaperHidden = NO;
-    _lastVisibilitySample = 0;
     _loadAttempt = 0;
     _assetLoadInProgress = NO;
 
@@ -880,15 +875,11 @@ static void terminateWallpaperDaemonCallback(CFNotificationCenterRef center,
   BOOL screenLocked = self.screen_locked || [self isScreenLocked];
   self.screen_locked = screenLocked;
 
-  // Visibility is expensive (CGWindowList). Cache 1.5s while playing, 4s when paused.
-  CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
-  CFAbsoluteTime minGap = self.playbackPaused ? 4.0 : 1.5;
-  BOOL wallpaperHidden = self.cachedWallpaperHidden;
-  if ((now - self.lastVisibilitySample) >= minGap) {
-    wallpaperHidden = [self isWallpaperHiddenOnTargetDisplay];
-    self.cachedWallpaperHidden = wallpaperHidden;
-    self.lastVisibilitySample = now;
-  }
+  // AppKit reports visibility for our own window without inspecting other apps.
+  NSWindow *wallpaper = self.windows.firstObject;
+  BOOL wallpaperHidden = wallpaper &&
+      (!wallpaper.isOnActiveSpace ||
+       !(wallpaper.occlusionState & NSWindowOcclusionStateVisible));
 
   // Nothing is visible while the display sleeps, and a playing AVPlayer with
   // sound keeps an audio stream open that stops monitors from going to standby.
@@ -920,114 +911,6 @@ static void terminateWallpaperDaemonCallback(CFNotificationCenterRef center,
   [self updatePerformanceModeConsideringVisibility:wallpaperHidden
                                             paused:self.playbackPaused];
   [self adjustCheckTimerInterval];
-}
-
-- (CGRect)targetDisplayBounds {
-  if (self.targetScreen)
-    return self.targetScreen.frame;
-  if (self.targetDisplayID != kCGNullDirectDisplay)
-    return CGDisplayBounds(self.targetDisplayID);
-  NSScreen *fallback = [NSScreen mainScreen];
-  return fallback ? fallback.frame : CGRectZero;
-}
-
-- (BOOL)isWallpaperHiddenOnTargetDisplay {
-  NSWindow *primaryWindow = _windows.firstObject;
-  // Off active Space → treat as hidden (Mission Control / other Space).
-  if (primaryWindow && !primaryWindow.isOnActiveSpace) {
-    return YES;
-  }
-
-  // Coverage heuristics only — do not treat "any window above desktop level"
-  // as hidden (menus, notches, HUD overlays would false-positive constantly).
-
-  CGRect targetFrame = [self targetDisplayBounds];
-  if (CGRectIsEmpty(targetFrame))
-    return NO;
-
-  CGFloat targetArea = fabs(targetFrame.size.width * targetFrame.size.height);
-  if (targetArea < FLT_EPSILON)
-    return NO;
-
-  CGWindowListOption options =
-      kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements;
-  CFArrayRef windows = CGWindowListCopyWindowInfo(options, kCGNullWindowID);
-  if (!windows)
-    return NO;
-
-  BOOL hidden = NO;
-  pid_t selfPID = getpid();
-  CFIndex count = CFArrayGetCount(windows);
-
-  for (CFIndex i = 0; i < count; ++i) {
-    NSDictionary *window =
-        (__bridge NSDictionary *)CFArrayGetValueAtIndex(windows, i);
-
-    NSNumber *ownerPID = window[(NSString *)kCGWindowOwnerPID];
-    if (ownerPID && ownerPID.intValue == selfPID)
-      continue;
-
-    NSNumber *layerNumber = window[(NSString *)kCGWindowLayer];
-    if (layerNumber && layerNumber.integerValue > 0)
-      continue;
-
-    NSString *windowName = window[(NSString *)kCGWindowName];
-    NSString *ownerName = window[(NSString *)kCGWindowOwnerName];
-    if ([ownerName isEqualToString:@"Dock"] &&
-        [windowName isEqualToString:@"Desktop Picture"]) {
-      continue;
-    }
-
-    if ([ownerName isEqualToString:@"LiveWallpaper"] ||
-        [ownerName isEqualToString:@"wallpaperdaemon"]) {
-      continue;
-    }
-
-    NSDictionary *boundsDict = window[(NSString *)kCGWindowBounds];
-    if (!boundsDict)
-      continue;
-
-    CGRect windowBounds = CGRectZero;
-    if (!CGRectMakeWithDictionaryRepresentation(
-            (__bridge CFDictionaryRef)boundsDict, &windowBounds))
-      continue;
-
-    CGRect intersection = CGRectIntersection(windowBounds, targetFrame);
-    if (CGRectIsNull(intersection) || CGRectIsEmpty(intersection))
-      continue;
-
-    CGFloat coverage =
-        fabs(intersection.size.width * intersection.size.height) / targetArea;
-    CGFloat widthCoverage = fabs(intersection.size.width) /
-                            MAX(fabs(targetFrame.size.width), FLT_EPSILON);
-    CGFloat heightCoverage = fabs(intersection.size.height) /
-                             MAX(fabs(targetFrame.size.height), FLT_EPSILON);
-
-    NSNumber *alphaNumber = window[(NSString *)kCGWindowAlpha];
-    CGFloat alpha = alphaNumber ? alphaNumber.doubleValue : 1.0;
-
-    BOOL nearlyFullWidth = widthCoverage >= 0.95;
-    BOOL nearlyFullHeight = heightCoverage >= 0.90;
-    BOOL largeArea = coverage >= 0.80f;
-
-    // Log only decisive coverings (avoid 2s timer spam).
-    if (alpha > 0.2f &&
-        (largeArea || (nearlyFullWidth && heightCoverage >= 0.75) ||
-         (coverage >= 0.60f && nearlyFullHeight))) {
-      hidden = YES;
-      static NSString *lastCoverOwner = nil;
-      NSString *owner = ownerName ?: @"<unknown>";
-      if (![owner isEqualToString:lastCoverOwner]) {
-        NSLog(@"[Visibility] covered by owner=%@ name=%@ coverage=%.2f", owner,
-              windowName ?: @"<unnamed>", coverage);
-        lastCoverOwner = [owner copy];
-      }
-      break;
-    }
-  }
-
-  CFRelease(windows);
-  return hidden;
 }
 
 - (BOOL)isRunningOnBatteryPower {
@@ -1487,33 +1370,6 @@ static const struct { double num; double den; } kNiceRatios[10] = {
     NSURL *imageURL = [NSURL fileURLWithPath:_framePath];
     NSError *error = nil;
 
-    {
-      std::string uuidString = DisplayUUIDFromID(
-          (CGDirectDisplayID)[_targetScreen.deviceDescription
-                                  [@"NSScreenNumber"] unsignedIntValue]);
-
-      if (!uuidString.empty()) {
-        NSString *uuid = [NSString stringWithUTF8String:uuidString.c_str()];
-        if (uuid) {
-          NSMutableDictionary *desktopSpec = [NSMutableDictionary dictionary];
-          desktopSpec[@"ImageFilePath"] = _framePath;
-          desktopSpec[@"ImageFileURL"] = [imageURL absoluteString];
-          desktopSpec[@"NewDisplayDictionary"] = @{
-            @"desktop-picture-options" : @{
-              @"picture-options" : @(scaling),
-              @"allow-clipping" : @(allowClipping),
-              @"fill-color" : @"0 0 0"
-            }
-          };
-
-          CFPreferencesSetAppValue((__bridge CFStringRef)uuid,
-                                   (__bridge CFPropertyListRef)desktopSpec,
-                                   CFSTR("com.apple.desktop"));
-          CFPreferencesAppSynchronize(CFSTR("com.apple.desktop"));
-        }
-      }
-    }
-
     BOOL success =
         [[NSWorkspace sharedWorkspace] setDesktopImageURL:imageURL
                                                 forScreen:_targetScreen
@@ -1630,6 +1486,19 @@ float volume;
 int main(int argc, const char *argv[]) {
 
   @autoreleasepool {
+    // Stop with the parent even on a crash or force quit.
+    pid_t parent = getppid();
+    if (parent <= 1)
+      return 0;
+    __attribute__((objc_precise_lifetime)) dispatch_source_t parentExit = dispatch_source_create(
+        DISPATCH_SOURCE_TYPE_PROC, parent, DISPATCH_PROC_EXIT, dispatch_get_main_queue());
+    dispatch_source_set_event_handler(parentExit, ^{
+      exit(0);
+    });
+    dispatch_resume(parentExit);
+    if (getppid() != parent)
+      return 0;
+
     [NSApplication sharedApplication];
     [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
     [NSApp finishLaunching];

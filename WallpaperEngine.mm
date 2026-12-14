@@ -60,7 +60,6 @@ static NSString *folderPath = nil;
     _generatingImages = NO;
     _generatingThumbImages = NO;
     _currentVideoPath = nil;
-    _daemonPIDs = std::list<pid_t>();
     _currentWallpaper = 0;
     _wallpaperList = [NSMutableArray array];
     _isrotationrunning = NO;
@@ -73,7 +72,6 @@ static NSString *folderPath = nil;
 
     @try {
       ScanDisplays();
-      [self killAllDaemons];
 
       displays = SaveSystem::Load();
       for (auto &d : displays) {
@@ -962,46 +960,6 @@ static NSString *folderPath = nil;
   return result;
 }
 
-- (BOOL)enableAppAsLoginItem {
-  NSString *agentPath = [NSHomeDirectory()
-      stringByAppendingPathComponent:
-          @"Library/LaunchAgents/com.thusvill.LiveWallpaper.plist"];
-
-  NSString *execPath = [[NSBundle mainBundle] executablePath];
-
-  NSDictionary *plist = @{
-    @"Label" : @"com.thusvill.LiveWallpaper",
-    @"ProgramArguments" : @[ execPath ],
-    @"RunAtLoad" : @YES,
-    @"KeepAlive" : @NO
-  };
-
-  NSError *error = nil;
-  NSData *plistData = [NSPropertyListSerialization
-      dataWithPropertyList:plist
-                    format:NSPropertyListXMLFormat_v1_0
-                   options:0
-                     error:&error];
-
-  if (!plistData) {
-    NSLog(@"Failed to serialize plist: %@", error);
-    return NO;
-  }
-
-  if (![plistData writeToFile:agentPath atomically:YES]) {
-    NSLog(@"Failed to write LaunchAgent");
-    return NO;
-  }
-
-  NSTask *task = [[NSTask alloc] init];
-  task.launchPath = @"/bin/launchctl";
-  task.arguments = @[ @"load", agentPath ];
-  [task launch];
-
-  NSLog(@"Successfully registered app as login item");
-  return YES;
-}
-
 - (void)startWallpaperWithPath:(NSString *)videoPath
                     onDisplays:(NSArray<NSNumber *> *)displayIDs {
 
@@ -1100,10 +1058,21 @@ static NSString *folderPath = nil;
       posix_spawn(&pid, daemonPathC, NULL, NULL, (char *const *)args, environ);
   if (status != 0) {
     NSLog(@"Failed to launch daemon: %d", status);
-  } else {
-    _daemonPIDs.push_back(pid);
-    NSLog(@"Launched daemon with PID: %d", pid);
+    return;
   }
+  NSLog(@"Launched daemon with PID: %d", pid);
+  // Reap the child even when it exits on its own (e.g. display unplugged).
+  dispatch_source_t exitSource = dispatch_source_create(
+      DISPATCH_SOURCE_TYPE_PROC, pid, DISPATCH_PROC_EXIT, dispatch_get_main_queue());
+  dispatch_source_set_event_handler(exitSource, ^{
+    while (waitpid(pid, nullptr, 0) < 0 && errno == EINTR) {}
+    for (auto &display : displays) {
+      if (display.daemon == pid)
+        display.daemon = 0;
+    }
+    dispatch_source_cancel(exitSource);
+  });
+  dispatch_resume(exitSource);
   SetWallpaperDisplay(pid, displayID, std::string([videoPath UTF8String]),
                       std::string([imagePath UTF8String]));
   // Save right away: logout, restart and Force Quit never reach
@@ -1112,27 +1081,10 @@ static NSString *folderPath = nil;
 }
 
 - (void)killAllDaemons {
-  NSTask *killTask = [[NSTask alloc] init];
-  killTask.launchPath = @"/usr/bin/killall";
-  killTask.arguments = @[ @"wallpaperdaemon" ];
-  [killTask launch];
-  [killTask waitUntilExit];
-
-  int status = killTask.terminationStatus;
-  if (status != 0) {
-    NSLog(@"No running wallpaperdaemon process found or killall failed");
-  } else {
-    NSLog(@"wallpaperdaemon processes killed");
+  for (auto &display : displays) {
+    KillProcessByPID(display.daemon);
+    display.daemon = 0;
   }
-
-  for (pid_t pid : _daemonPIDs) {
-    kill(pid, SIGTERM);
-  }
-  _daemonPIDs.clear();
-
-  CFNotificationCenterPostNotification(
-      CFNotificationCenterGetDarwinNotifyCenter(),
-      CFSTR("com.live.wallpaper.terminate"), NULL, NULL, true);
 }
 
 /// Normalize user/folder paths: expand ~, strip file://, decode %20, drop trailing slash.
