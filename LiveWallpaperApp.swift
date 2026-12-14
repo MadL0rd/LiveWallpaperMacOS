@@ -69,26 +69,65 @@ struct LiveWallpaperApp: App {
 @MainActor
 final class WallpaperWindowState: ObservableObject {
     @Published var showingSettings = false
+    @Published var showMenuBarIcon = UserDefaults.standard.object(
+        forKey: UserDefaultsKeys.showMenuBarIcon) as? Bool ?? true {
+        didSet { UserDefaults.standard.set(showMenuBarIcon, forKey: UserDefaultsKeys.showMenuBarIcon) }
+    }
 }
 
 class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
-    var statusItem: NSStatusItem!
+    private var statusItem: NSStatusItem?
+    private var menuBarObservation: AnyCancellable?
     var window: NSWindow?
     private let windowState = WallpaperWindowState()
     
     let engine = sharedEngine
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        
         NSApp.setActivationPolicy(.accessory)
+        menuBarObservation = windowState.$showMenuBarIcon
+            .removeDuplicates()
+            .sink { [weak self] visible in self?.setMenuBarIcon(visible) }
 
-        
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        if let button = statusItem.button {
-            button.image = NSImage(systemSymbolName: "play.desktopcomputer", accessibilityDescription: "Live Wallpaper")
+        let login = LaunchAtLogin.shared
+        if CommandLine.arguments.contains("--enable-launch-at-login") {
+            login.setEnabled(true)
         }
+        NSLog("Launch at login status = %ld", login.status.rawValue)
 
-        
+        // A manual launch must provide a way in even with no status item.
+        let event = NSAppleEventManager.shared().currentAppleEvent
+        let launchReason = event?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue
+        let backgroundLaunch = [keyAELaunchedAsLogInItem, keyAELaunchedAsServiceItem].contains {
+            event?.paramDescriptor(forKeyword: $0) != nil || launchReason == $0
+        }
+        if !windowState.showMenuBarIcon && !backgroundLaunch &&
+            !CommandLine.arguments.contains("--background") &&
+            !CommandLine.arguments.contains("--enable-launch-at-login") {
+            showWindow()
+        }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showWindow()
+        return false
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
+    }
+
+    private func setMenuBarIcon(_ visible: Bool) {
+        if !visible {
+            if let statusItem { NSStatusBar.system.removeStatusItem(statusItem) }
+            statusItem = nil
+            NSLog("Menu bar icon hidden")
+            return
+        }
+        guard statusItem == nil else { return }
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        item.button?.image = NSImage(systemSymbolName: "play.desktopcomputer",
+                                     accessibilityDescription: "LiveWallpaper")
         let menu = NSMenu()
         menu.addItem(NSMenuItem(title: NSLocalizedString("Show window", comment: ""), action: #selector(showWindow), keyEquivalent: "s"))
         menu.addItem(NSMenuItem(title: NSLocalizedString("Hide window", comment: ""), action: #selector(hideWindow), keyEquivalent: "h"))
@@ -96,13 +135,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                                 action: #selector(showSettings), keyEquivalent: ","))
         menu.addItem(NSMenuItem.separator())
         menu.addItem(NSMenuItem(title: NSLocalizedString("Quit", comment: ""), action: #selector(quit), keyEquivalent: "q"))
-        statusItem.menu = menu
-
-        let login = LaunchAtLogin.shared
-        if CommandLine.arguments.contains("--enable-launch-at-login") {
-            login.setEnabled(true)
-        }
-        NSLog("Launch at login status = %ld", login.status.rawValue)
+        item.menu = menu
+        statusItem = item
+        NSLog("Menu bar icon shown")
     }
 
     private func makeWindow() -> NSWindow {
@@ -112,6 +147,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             backing: .buffered,
             defer: false
         )
+        w.collectionBehavior.insert(.moveToActiveSpace)
         w.toolbarStyle = .unifiedCompact
         w.contentMinSize = NSSize(width: 600, height: 440)
         w.center()
@@ -124,8 +160,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc func showWindow() {
         if window == nil { window = makeWindow() }
-        window?.makeKeyAndOrderFront(nil)
+        if window?.isMiniaturized == true { window?.deminiaturize(nil) }
         NSApp.activate()
+        window?.makeKeyAndOrderFront(nil)
+        window?.attachedSheet?.makeKeyAndOrderFront(nil)
+        NSLog("Wallpaper window visible = %d", window?.isVisible == true ? 1 : 0)
     }
 
     @objc func showSettings() {

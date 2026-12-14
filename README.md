@@ -8,6 +8,8 @@
 
 The SwiftUI app restores saved videos without requesting Accessibility. Open Settings from the menu bar and use General → Launch at login to manage the macOS login item. Registration is opt-in. The switch reflects the system status when the app becomes active. For scripted setup, quit the app and run `open /Applications/LiveWallpaper.app --args --enable-launch-at-login` once. Each helper checks its own wallpaper window’s visibility through AppKit. It does not enumerate other windows. macOS can still check existing permissions and may ask for access to a protected folder when opening a video.
 
+To hide the status icon, turn off **Settings → General → Show in menu bar**. Open LiveWallpaper again from Applications or a launcher to bring its window forward. Closing the window keeps the wallpaper running. With the icon hidden, use **Quit** under General to exit. Login and explicit `--background` launches keep the window closed.
+
 ### Build locally
 
 Use Xcode 26 and Git. From the repository root, run
@@ -24,7 +26,9 @@ The ad hoc signed app is in `build/release/dmg/LiveWallpaper.app`. Quit the prev
 1. Launch the app and select a local video from the menu bar window.
 2. Quit and reopen the app. Check that the selected video resumes without an Accessibility dialog.
 3. Switch Spaces, cover the desktop and uncover it. Check that playback remains visible when you return.
-4. Quit and confirm that the helper exits with the app.
+4. Hide the menu bar icon, close the window and open the app again. Verify that only one window opens and playback continues.
+5. Turn the icon back on, then off. Quit, launch manually and verify that the window appears with the icon still hidden. Check that the login item starts in the background.
+6. Quit and confirm that the helper exits with the app.
 
 ## Using LiveWallpaper
 
