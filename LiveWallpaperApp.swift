@@ -18,6 +18,39 @@
 
 import SwiftUI
 import AppKit
+import Combine
+import ServiceManagement
+
+@MainActor
+final class LaunchAtLogin: ObservableObject {
+    static let shared = LaunchAtLogin()
+    @Published private(set) var status = SMAppService.mainApp.status
+    @Published var errorMessage: String?
+
+    func refresh() {
+        status = SMAppService.mainApp.status
+    }
+
+    func setEnabled(_ enabled: Bool) {
+        refresh()
+        guard enabled != (status == .enabled) else { return }
+        if enabled && status == .requiresApproval {
+            SMAppService.openSystemSettingsLoginItems()
+            return
+        }
+        do {
+            if enabled {
+                try SMAppService.mainApp.register()
+            } else {
+                try SMAppService.mainApp.unregister()
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+            NSLog("Login item update failed: %@", error.localizedDescription)
+        }
+        refresh()
+    }
+}
 
 let sharedEngine = WallpaperEngine.shared()
 
@@ -33,9 +66,15 @@ struct LiveWallpaperApp: App {
 }
 
 
+@MainActor
+final class WallpaperWindowState: ObservableObject {
+    @Published var showingSettings = false
+}
+
 class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var statusItem: NSStatusItem!
     var window: NSWindow?
+    private let windowState = WallpaperWindowState()
     
     let engine = sharedEngine
 
@@ -53,54 +92,58 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let menu = NSMenu()
         menu.addItem(NSMenuItem(title: NSLocalizedString("Show window", comment: ""), action: #selector(showWindow), keyEquivalent: "s"))
         menu.addItem(NSMenuItem(title: NSLocalizedString("Hide window", comment: ""), action: #selector(hideWindow), keyEquivalent: "h"))
+        menu.addItem(NSMenuItem(title: NSLocalizedString("Settings", comment: "") + "…",
+                                action: #selector(showSettings), keyEquivalent: ","))
         menu.addItem(NSMenuItem.separator())
         menu.addItem(NSMenuItem(title: NSLocalizedString("Quit", comment: ""), action: #selector(quit), keyEquivalent: "q"))
         statusItem.menu = menu
 
-        // Launch at login is managed explicitly in macOS System Settings.
+        let login = LaunchAtLogin.shared
+        if CommandLine.arguments.contains("--enable-launch-at-login") {
+            login.setEnabled(true)
+        }
+        NSLog("Launch at login status = %ld", login.status.rawValue)
     }
 
     private func makeWindow() -> NSWindow {
         let w = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
-            styleMask: [.titled, .closable, .resizable, .fullSizeContentView, .borderless],
+            styleMask: [.titled, .closable, .resizable],
             backing: .buffered,
             defer: false
         )
-        w.titlebarAppearsTransparent = true
-        w.isMovableByWindowBackground = true
-        w.toolbarStyle = .unified
+        w.toolbarStyle = .unifiedCompact
+        w.contentMinSize = NSSize(width: 600, height: 440)
         w.center()
-        w.contentView = NSHostingView(rootView: ContentView())
+        w.contentView = NSHostingView(rootView: ContentView(windowState: windowState))
         w.title = "LiveWallpaper"
         w.isReleasedWhenClosed = false
         w.delegate = self
         return w
-        
     }
-
 
     @objc func showWindow() {
-         if window == nil {
-            window = makeWindow()
-        }
+        if window == nil { window = makeWindow() }
         window?.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
-        
+        NSApp.activate()
     }
 
+    @objc func showSettings() {
+        showWindow()
+        windowState.showingSettings = true
+    }
 
-   @objc func hideWindow() {
-       
+    @objc func hideWindow() {
         window?.close()
     }
 
-func windowWillClose(_ notification: Notification) {
-    window?.contentView = nil
-    window = nil
-    ThumbnailCache.shared.clearCache()
-    ThumbnailCache.shared.tearDownObservers()
-}
+    func windowWillClose(_ notification: Notification) {
+        windowState.showingSettings = false
+        window?.contentView = nil
+        window = nil
+        ThumbnailCache.shared.clearCache()
+        ThumbnailCache.shared.tearDownObservers()
+    }
 
     func applicationWillTerminate(_ notification: Notification) {
         engine?.terminateApplication()

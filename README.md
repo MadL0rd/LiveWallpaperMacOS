@@ -6,7 +6,7 @@
 
 ## Local playback fork
 
-The SwiftUI app restores saved videos without requesting Accessibility or adding itself to login items. To start it automatically, add it in System Settings → General → Login Items. Each helper checks its own wallpaper window’s visibility through AppKit. It does not enumerate other windows. macOS can still check existing permissions and may ask for access to a protected folder when opening a video.
+The SwiftUI app restores saved videos without requesting Accessibility. Open Settings from the menu bar and use General → Launch at login to manage the macOS login item. Registration is opt-in. The switch reflects the system status when the app becomes active. For scripted setup, quit the app and run `open /Applications/LiveWallpaper.app --args --enable-launch-at-login` once. Each helper checks its own wallpaper window’s visibility through AppKit. It does not enumerate other windows. macOS can still check existing permissions and may ask for access to a protected folder when opening a video.
 
 ### Build locally
 
@@ -28,7 +28,7 @@ The ad hoc signed app is in `build/release/dmg/LiveWallpaper.app`. Quit the prev
 
 ## Using LiveWallpaper
 
-Click the "OpenInFinder" button and it'll open a folder, you can place wallpapers in it.
+Under General, use the folder button to choose a directory. The adjacent arrow opens it in Finder. Playback contains video controls. Rotation manages wallpaper changes on launch, wake and a timer.
 
 > [!NOTE]
 > No dots should be contained in the file name, except the dot for extension!
